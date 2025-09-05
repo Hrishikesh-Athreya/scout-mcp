@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:http="http://www.mulesoft.org/schema/mule/http"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+  xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+	http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+	http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+  
+
+<flow name="comms-email-flow" doc:id="d34d5e2b-0c1e-4b1e-9f5e-7f6c59f2c4d3">
+    <http:listener config-ref="scout-httpListenerConfig" path="/comms/email" doc:name="Listener" doc:id="b9c8e3f4-8a2e-4b6e-8a1e-5f7d3c9b2e4f">
+      <http:response statusCode="#[vars.httpStatus default 200]">
+        <http:headers>
+          <![CDATA[#[{ 'Content-Type': 'application/json' }]]]>
+        </http:headers>
+      </http:response>
+    </http:listener>
+    <set-variable variableName="commsRequest" value="#[payload]" doc:name="Save Payload to Variable" doc:id="c5d8e7f1-4c3e-4b8e-9a7e-8f6b7d4e5c2f"/>
+    <flow-ref doc:name="Download file from supabase" name="downloadSupabaseFileAsBase64"/>
+    <ee:transform doc:name="Create Mailjet Request Body">
+        <ee:message>
+            <ee:set-payload resource="dw/mailjet-email-request.dwl" />
+        </ee:message>
+    </ee:transform>
+    <http:request method="POST" config-ref="scout-httpRequestConfig" url="https://api.mailjet.com/v3.1/send" doc:name="Send Email via Mailjet" doc:id="d9e8f7c6-4b2e-4c8e-9a6e-5f7d8c9b2e4f">
+      <http:headers>
+        <![CDATA[#[{'Content-Type':'application/json','Authorization':''}]]]>
+      </http:headers>
+    </http:request>
+    <choice doc:name="Evaluate Status" doc:id="e8f7d6c5-4b3e-4c8e-9a7e-6f8d7c9b2e4f">
+        <when expression="#[payload.Messages[0].Status == 'success']">
+            <set-payload value="#[output application/json --- {status: 'SUCCESS'}]" doc:name="Set Success Payload"/>
+            <set-variable variableName="httpStatus" value="200" doc:name="Set http status success"/>
+        </when>
+        <otherwise>
+            <set-payload value="#[output application/json --- {status: 'FAILURE'}]" doc:name="Set Failure Payload"/>
+            <set-variable variableName="httpStatus" value="500" doc:name="Set http status failure"/>
+        </otherwise>
+    </choice>
+</flow>
+
+<flow name="slack-send-message-flow" doc:id="066e1ffa-6d61-486c-afec-829241da2733">
+    <http:listener config-ref="scout-httpListenerConfig" path="/comms/slack" doc:name="Listener" doc:id="2e0e9380-a614-443f-9cee-5004b3432850">
+      <http:response statusCode="#[vars.httpStatus default 200]">
+        <http:headers>
+          <![CDATA[#[{ 'Content-Type': 'application/json' }]]]>
+        </http:headers>
+      </http:response>
+    </http:listener>
+    <set-variable variableName="slackCommsRequest" value="#[payload]" doc:name="Save Payload to Variable" doc:id="516941e9-b8e8-4a60-ae6e-b454d0ef4797"/>
+    <http:request config-ref="scout-httpRequestConfig"
+                  method="GET"
+                  url="#[vars.slackCommsRequest.fileUrl]"
+                  outputMimeType="application/octet-stream"
+                  doc:name="Download File from Supabase" />
+    <!-- Create slack upload url -->
+    <set-variable variableName="rawFile" value="#[payload]" doc:name="Raw file store"/>
+    <ee:transform doc:name="Create Slack upload URL Request Body">
+        <ee:message>
+            <ee:set-payload resource="dw/create-slack-upload-url.dwl" />
+        </ee:message>
+    </ee:transform>
+    <http:request method="POST" config-ref="scout-httpRequestConfig" url="https://slack.com/api/files.getUploadURLExternal" doc:name="Send Email via Mailjet">
+      <http:headers>
+        <![CDATA[#[{'Content-Type':'application/x-www-form-urlencoded','Authorization':'Bearer'}]]]>
+      </http:headers>
+    </http:request>
+    <set-variable variableName="uploadUrl" value="#[payload.upload_url]" doc:name="Save upload url"/>
+    <set-variable variableName="fileId" value="#[payload.file_id]" doc:name="Get file id"/>
+    <!-- Upload to url -->
+    <set-payload value="#[vars.rawFile]" doc:name="Set file upload payload"/>
+    <http:request method="POST" config-ref="scout-httpRequestConfig" url="#[vars.uploadUrl]" doc:name="Upload file to slack">
+      <http:headers>
+        <![CDATA[#[{'Content-Type':'application/octet-stream','Authorization':'Bearer'}]]]>
+      </http:headers>
+    </http:request>
+    <!-- End upload -->
+      <ee:transform doc:name="Finish Slack upload">
+        <ee:message>
+            <ee:set-payload resource="dw/create-end-slack-upload-url.dwl" />
+        </ee:message>
+    </ee:transform>
+    <http:request method="POST" config-ref="scout-httpRequestConfig" url="https://slack.com/api/files.completeUploadExternal" doc:name="Complete upload file to slack">
+      <http:headers>
+        <![CDATA[#[{'Content-Type':'application/x-www-form-urlencoded','Authorization':'Bearer'}]]]>
+      </http:headers>
+    </http:request>
+      <choice doc:name="Evaluate slack file upload status">
+        <when expression="#[payload.ok == true]">
+            <set-payload value="#[output application/json --- {status: 'SUCCESS'}]" doc:name="Set Success Payload"/>
+            <set-variable variableName="httpStatus" value="200" doc:name="Set http status success"/>
+        </when>
+        <otherwise>
+            <set-payload value="#[output application/json --- {status: 'FAILURE'}]" doc:name="Set Failure Payload"/>
+            <set-variable variableName="httpStatus" value="500" doc:name="Set http status failure"/>
+        </otherwise>
+    </choice>
+    
+    
+</flow>
+<sub-flow name="sendSlackMessage" doc:id="8888abcd-9999-efgh-0000-ijklmnop1111">
+<logger level="INFO" doc:name="Process Event" doc:id="m3e1a8f2-0d4b-4e2a-8a2f-9e3f3f5b0e2d" message="Processing event: #[vars.slackEvent]"/>
+<ee:transform doc:name="Build Slack Message">
+    <ee:message>
+        <ee:set-payload><![CDATA[
+        %dw 2.0
+        output application/json
+        ---
+        {
+            channel: vars.slackCommsRequest.channel,  // Slack channel ID
+            text: vars.slackCommsRequest.message,     // Message text
+            thread_ts: vars.slackCommsRequest.ts
+        }
+        ]]></ee:set-payload>
+    </ee:message>
+</ee:transform>
+
+<http:request method="POST"
+              url="https://slack.com/api/chat.postMessage"
+              config-ref="scout-httpRequestConfig">
+    <http:headers><![CDATA[#[{
+        'Content-Type': 'application/json',
+        'Authorization': "Bearer"
+    }]]]></http:headers>
+</http:request>
+<logger level="INFO" 
+        doc:name="Log Slack API Response" 
+        message="Slack API Response: #[payload]"/>
+</sub-flow>
+
+<sub-flow name="downloadSupabaseFileAsBase64">
+
+    <!-- 1. Call the Supabase Storage public URL to get the file -->
+    <http:request config-ref="scout-httpRequestConfig"
+                  method="GET"
+                  url="#[vars.commsRequest.fileUrl]"
+                  outputMimeType="application/octet-stream"
+                  doc:name="Download File from Supabase" />
+
+    <!-- 2. Encode the binary payload to Base64 -->
+    <ee:transform doc:name="Transform to base64 string">
+      <ee:message>
+        <ee:set-payload doc:name="Set payload to base64 string" resource="dw/convert-binary-to-base-64.dwl" />
+      </ee:message>
+    </ee:transform>
+</sub-flow>
+
+</mule>

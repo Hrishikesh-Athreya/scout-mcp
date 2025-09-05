@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:http="http://www.mulesoft.org/schema/mule/http"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:tls="http://www.mulesoft.org/schema/mule/tls"
+	xmlns:mcp="http://www.mulesoft.org/schema/mule/mcp"
+  xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+	http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+	http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+	http://www.mulesoft.org/schema/mule/tls http://www.mulesoft.org/schema/mule/tls/current/mule-tls.xsd
+	http://www.mulesoft.org/schema/mule/mcp http://www.mulesoft.org/schema/mule/mcp/current/mule-mcp.xsd">
+
+<flow name="SlackEventProcessorFlow" doc:id="1111abcd-2222-efgh-3333-ijklmnop4444">
+    <http:listener config-ref="scout-httpListenerConfig" path="/slackEvent" doc:name="HTTP Listener">
+        <http:response statusCode="#[vars.httpStatus default 200]">
+            <http:headers><![CDATA[#[{ 'Content-Type': 'application/json' }]]]>
+            </http:headers>
+        </http:response>
+    </http:listener>
+    
+    <set-variable variableName="slackEvent" value="#[payload]"/>
+    <choice doc:name="Choice" doc:id="5555abcd-6666-efgh-7777-ijklmnop8888">
+        <when expression="#[vars.slackEvent.'type' == 'url_verification']">
+            <ee:transform doc:name="Transform">
+                <ee:message>
+                    <ee:set-payload><![CDATA[%dw 2.0
+                        output application/json
+                        ---
+                        {
+                            challenge: vars.slackEvent.challenge
+                        }]]>
+                    </ee:set-payload>
+                </ee:message>
+            </ee:transform>
+        </when>
+        <otherwise>
+            <choice doc:name="Nested Choice" doc:id="6666abcd-7777-efgh-8888-ijklmnop9999">
+                <when expression="#[vars.slackEvent.'type' == 'event_callback']">
+                    <choice doc:name="Nested Choice" doc:id="7777abcd-8888-efgh-9999-ijklmnop0000">
+                        <when expression="#[vars.slackEvent.event.'type' == 'app_mention' or vars.slackEvent.event.'type' == 'message']">
+                            <flow-ref doc:name="Handle Slack Message" name="handleSlackMessage"/>
+                        </when>
+                        <otherwise>
+                            <flow-ref doc:name="Handle unhandled event" name="handleUnhandledEvent"/>
+                        </otherwise>
+                    </choice>
+                </when>
+                <otherwise>
+                    <flow-ref doc:name="Handle unhandled event" name="handleUnhandledEvent"/>
+                </otherwise>
+            </choice>
+        </otherwise>
+    </choice>
+</flow>
+<sub-flow name="handleSlackMessage">
+    <http:request method="POST" config-ref="scout-httpRequestConfig" url="https://scout-agent.arnavdewan.dev/query" doc:name="HTTP Request to langgraph backend">
+        <http:headers>
+            <![CDATA[#[{'Content-Type': 'application/json'}]]]>
+        </http:headers>
+    </http:request>
+    <logger level="INFO" message="Task completed. Result Document ID: #[vars.documentId]" />
+</sub-flow>
+<sub-flow name="handleUnhandledEvent" doc:id="eaa31292-03b4-455d-ae2c-c8773c7412b9">
+    <ee:transform>
+        <ee:message>
+            <ee:set-payload><![CDATA[%dw 2.0
+                output application/json
+                ---
+                {
+                    message: "Unhandled event"
+                }
+                ]]></ee:set-payload>
+        </ee:message>
+        <ee:variables>
+            <ee:set-variable variableName="httpStatus">400</ee:set-variable>
+        </ee:variables>
+    </ee:transform>
+</sub-flow>
+</mule>

@@ -1,0 +1,13 @@
+{
+    "minMuleVersion": "4.9.8",
+    "javaSpecificationVersions": [
+      "17"
+    ],
+    "configs": [
+      "global.xml",
+      "scout.xml",
+      "postgres_mcp.xml",
+      "foxit_mcp.xml",
+      "comms_mcp.xml"
+  ]
+}

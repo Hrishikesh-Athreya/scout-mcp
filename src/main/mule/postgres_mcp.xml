@@ -1,0 +1,70 @@
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:db="http://www.mulesoft.org/schema/mule/db"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:http="http://www.mulesoft.org/schema/mule/http"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+        http://www.mulesoft.org/schema/mule/db   http://www.mulesoft.org/schema/mule/db/current/mule-db.xsd
+        http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+  <!-- 🔐 In production, use secure property placeholders -->
+  <db:config name="Config">
+    <db:generic-connection
+        driverClassName="org.postgresql.Driver"
+        url="jdbc:postgresql://aws-1-us-east-1.pooler.supabase.com:5432/postgres"
+        user="postgres.phujfghgjwpcvyjywlax"
+        password="password"/>
+  </db:config>
+  <flow name="search-users">
+    <http:listener config-ref="scout-httpListenerConfig" path="/users" allowedMethods="GET">
+      <http:response statusCode="#[vars.httpStatus default 200]">
+            <http:headers><![CDATA[#[{ 'Content-Type': 'application/json' }]]]>
+            </http:headers>
+        </http:response>
+    </http:listener>
+    <set-variable variableName="qp" value="#[attributes.queryParams default {}]"/>
+    <ee:transform doc:name="Transform" doc:id="dxrmpi" >
+      <ee:message >
+        <ee:set-payload doc:name="Set payload" doc:id="oupoqy" resource="dw/get-all-users.dwl"/>
+      </ee:message>
+    </ee:transform>
+
+    <db:select config-ref="Config">
+      <db:sql><![CDATA[#[payload]]]></db:sql>
+    </db:select>
+        <ee:transform doc:name="Transform" doc:id="ptlmfl" >
+            <ee:message >
+                <ee:set-payload doc:name="Set payload" doc:id="toixrr" resource="dw/get-all-users-response.dwl"/>
+            </ee:message>
+        </ee:transform>
+
+    </flow>
+
+  <flow name="search-payments">
+    <http:listener config-ref="scout-httpListenerConfig" path="/payments" allowedMethods="POST">
+      <http:response statusCode="#[vars.httpStatus default 200]">
+            <http:headers><![CDATA[#[{ 'Content-Type': 'application/json' }]]]>
+            </http:headers>
+        </http:response>
+    </http:listener>
+    <set-variable variableName="paymentRequest" value="#[payload]"/>
+    <ee:transform doc:name="Transform" doc:id="9ac2188e-6742-4eb7-b66c-16877cb56719" >
+      <ee:message >
+        <ee:set-payload doc:name="Set payload" doc:id="f94bd346-0579-4481-a8e8-7dad2fa097c2" resource="dw/get-all-payments.dwl"/>
+      </ee:message>
+    </ee:transform>
+
+    <db:select config-ref="Config">
+      <db:sql><![CDATA[#[payload]]]></db:sql>
+    </db:select>
+        <ee:transform doc:name="Transform" doc:id="af61325e-1547-446b-b34e-797009d165fa" >
+            <ee:message >
+                <ee:set-payload doc:name="Set payload" doc:id="83ef4fe8-229e-4068-9771-72284fefe305" resource="dw/get-all-payments-response.dwl"/>
+            </ee:message>
+        </ee:transform>
+
+    </flow>
+
+</mule>

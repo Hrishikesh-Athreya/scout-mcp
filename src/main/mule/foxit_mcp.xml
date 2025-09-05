@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:http="http://www.mulesoft.org/schema/mule/http" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:file="http://www.mulesoft.org/schema/mule/file"
+	xmlns:validation="http://www.mulesoft.org/schema/mule/validation" xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+	http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+	http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+	http://www.mulesoft.org/schema/mule/file http://www.mulesoft.org/schema/mule/file/current/mule-file.xsd
+	http://www.mulesoft.org/schema/mule/validation http://www.mulesoft.org/schema/mule/validation/current/mule-validation.xsd">
+
+
+    <flow name="foxitCreateFlow" doc:id="d2a9e8f5-3a7b-4f5c-8aef-8f6a8b9e5b9d">
+        <http:listener doc:name="Listener" doc:id="7f0e3d9b-3e4a-4b6e-9a8f-4b7b6f9e4e7c" config-ref="scout-httpListenerConfig" path="/document/generate">
+            <http:response statusCode="#[vars.httpStatus default 200]">
+                <http:headers>
+                    <![CDATA[#[{ 'Content-Type': 'application/json' }]]]>
+                </http:headers>
+            </http:response>
+        </http:listener>
+        <set-variable variableName="createDocumentRequest" value="#[payload]" />
+        <set-variable variableName="bucketName" value="scout-reports-public" />
+        <choice doc:name="Choice" doc:id="d3a9f8f5-3a7b-4f5c-8aef-8f6a8b9e5b9d">
+            <when expression="#[payload.template == 'template1']">
+                <set-variable variableName="template" value="#[readUrl('classpath://templates/template1.txt', 'text/plain')]" />
+                <ee:transform doc:name="Transform" doc:id="7cc3cafa-ea63-411e-8371-bc7307111982">
+                    <ee:message>
+                        <ee:set-payload doc:name="Set payload" doc:id="f0f27a01-9509-4e30-862c-ec784aaf5ee7" resource="dw/template-1-generate-doc-request.dwl" />
+                    </ee:message>
+                </ee:transform>
+            </when>
+            <when expression="#[payload.template == 'template2']">
+                <set-variable variableName="template" value="#[readUrl('classpath://templates/template2.txt', 'text/plain')]" />
+                <ee:transform doc:name="Transform" doc:id="455e7518-0838-46ef-be07-c34e55daf9d5">
+                    <ee:message>
+                        <ee:set-payload doc:name="Set payload" doc:id="30a08f23-5e24-416b-84ce-6684627e858d" resource="dw/template-2-generate-doc-request.dwl" />
+                    </ee:message>
+                </ee:transform>
+            </when>
+            <otherwise>
+                <set-payload value='{"error": "Invalid payload. Allowed values: template1 or template2"}' />
+                <set-variable variableName="httpStatus" value="400" />
+            </otherwise>
+        </choice>
+        <http:request method="POST" config-ref="scout-httpRequestConfig" url="https://na1.fusion.foxit.com/document-generation/api/GenerateDocumentBase64" doc:name="HTTP Request to Foxit">
+            <http:headers>
+                <![CDATA[#[{'client_id':'','client_secret':''}]]]>
+            </http:headers>
+        </http:request>
+        <set-variable variableName="fileName" value="#[uuid() ++ '.pdf']" />
+        <choice doc:name="Check for password protection">
+            <when expression="#[vars.createDocumentRequest.enablePasswordProtection == true]">
+                <flow-ref doc:name="protectFile" name="protectFile" />
+            </when>
+            <otherwise>
+                <set-payload doc:name="Set new payload" value="#[payload.base64FileString]"/>
+            </otherwise>
+        </choice>
+        <flow-ref doc:name="Upload to supabase" name="uploadToSupabase"/>
+    </flow>
+    <sub-flow name="protectFile">
+        <ee:transform doc:name="Transform" doc:id="3b6fe863-13ea-4584-b577-5d5040cf9831">
+            <ee:message>
+                <ee:set-payload doc:name="Set payload" doc:id="6e7522c1-c8ac-4edb-a49e-1981acb348c0" resource="dw/upload-file-request.dwl" />
+            </ee:message>
+        </ee:transform>
+        <http:request method="POST" doc:name="Upload File" doc:id="f7g8h9i0-j1k2-4l3m-4n5o-6p7q8r9s0t1u" url="https://na1.fusion.foxit.com/pdf-services/api/documents/upload">
+            <http:headers>
+                <![CDATA[#[{'client_id':'','client_secret':''}]]]>
+            </http:headers>
+        </http:request>
+        <set-variable value="#[payload.documentId]" doc:name="Set Variable documentId" doc:id="g8h9i0j1-k2l3-4m4n-5o6p-7q8r9s0t1u2v" variableName="documentId" />
+        <ee:transform doc:name="Create JSON Payload">
+            <ee:message>
+                <ee:set-payload>
+                    <![CDATA[%dw 2.0
+output application/json
+---
+{
+    documentId: vars.documentId,
+    config: {
+        userPassword: "userpassword",
+        ownerPassword: "adminpassword",
+        userPermissions: [
+            "PRINT_HIGH_QUALITY",
+            "EDIT_FILL_AND_SIGN_FORM_FIELDS"
+        ],
+        cipher: "AES_256",
+        encryptMetadata: true
+    }
+}]]>
+                </ee:set-payload>
+            </ee:message>
+        </ee:transform>
+        <http:request doc:name="Protect PDF" config-ref="scout-httpRequestConfig" url="https://na1.fusion.foxit.com/pdf-services/api/documents/security/pdf-protect" method="POST">
+            <http:headers>
+                <![CDATA[#[{'client_id':'','client_secret':''}]]]>
+            </http:headers>
+        </http:request>
+        <set-variable value="#[payload.taskId]" doc:name="Set Variable taskId" doc:id="97caf54a-3be0-4026-b1ec-e67fda683d7b" variableName="taskId" />
+        <until-successful maxRetries="20" millisBetweenRetries="1000" doc:name="Poll until completed">
+            <http:request doc:name="Poll Foxit Task" config-ref="scout-httpRequestConfig" method="GET" url="https://na1.fusion.foxit.com/pdf-services/api/tasks/{taskId}">
+                <http:headers>
+                    <![CDATA[#[{'client_id':'','client_secret':''}]]]>
+                </http:headers>
+                <http:uri-params>
+                    <![CDATA[#[{'taskId': vars.taskId}]]]>
+                </http:uri-params>   
+            </http:request>
+            <validation:is-true expression="#[payload.status == 'COMPLETED']" message="Task is not yet completed. Current status: #[payload.status]"/>
+        </until-successful>
+        <choice doc:name="Handle Completion or Timeout">
+            <when expression="#[payload.status == 'COMPLETED']">
+                <!-- If completed, store the resultDocumentId -->
+                <set-variable variableName="documentId" value="#[payload.resultDocumentId]" doc:name="Set documentId" />
+                <logger level="INFO" message="Task completed. Result Document ID: #[vars.documentId]" />
+                <http:request doc:name="Download file" config-ref="scout-httpRequestConfig" url="https://na1.fusion.foxit.com/pdf-services/api/documents/{documentId}/download" method="GET">
+                    <http:headers>
+                        <![CDATA[#[{'client_id':'','client_secret':''}]]]>
+                    </http:headers>
+                        <http:uri-params>
+                            <![CDATA[#[{'documentId': vars.documentId}]]]>
+                        </http:uri-params>
+                    </http:request>
+                <ee:transform doc:name="Transform to base64 string">
+                    <ee:message>
+                        <ee:set-payload doc:name="Set payload to base64 string" resource="dw/convert-binary-to-base-64.dwl" />
+                    </ee:message>
+                </ee:transform>
+            </when>
+            <otherwise>
+                <!-- If timeout, raise an error -->
+                <raise-error type="APP:TIMEOUT_ELAPSED" description="Polling for task #[vars.taskId] timed out after 20 seconds." doc:name="Timeout Error" />
+            </otherwise>
+        </choice>
+    </sub-flow>
+    <sub-flow name="uploadToSupabase" doc:id="8967d18a-f4d4-438c-84da-aadc3285770e">
+        <ee:transform doc:name="Transform" doc:id="54d41cd0-975d-4c91-9d3f-36f600aa405d">
+            <ee:message>
+                <ee:set-payload doc:name="Set payload" doc:id="9af5abac-7ce8-49b4-9d95-b79f5b6f969c" resource="dw/convert-base-64-to-binary.dwl" />
+            </ee:message>
+        </ee:transform>
+        <logger level="INFO" message="#['payload type before upload: ' ++ (typeOf(payload) default 'unknown')]" />
+        <set-variable variableName="supabaseUrl" value="https://phujfghgjwpcvyjywlax.supabase.co/storage/v1/object/" />
+        <set-variable variableName="supabaseApiKey" value="" />
+        <set-variable variableName="supabaseHeaders" value="#[{'Authorization': 'Bearer ' ++ vars.supabaseApiKey, 'Content-Type': 'application/octet-stream', 'apikey': vars.supabaseApiKey}]" />
+
+        <http:request method="POST" doc:name="Upload to Supabase" url="#[vars.supabaseUrl ++ '/' ++ vars.bucketName ++ '/' ++ vars.fileName]">
+            <http:headers>#[vars.supabaseHeaders]</http:headers>
+        </http:request>
+        <ee:transform doc:name="Build JSON Response">
+            <ee:message>
+                <ee:set-payload>
+                    <![CDATA[
+%dw 2.0
+output application/json
+---
+{
+  fileUrl: "https://phujfghgjwpcvyjywlax.supabase.co/storage/v1/object/public/" ++ vars.bucketName ++ "/" ++ vars.fileName
+}
+    ]]>
+                </ee:set-payload>
+            </ee:message>
+        </ee:transform>
+    </sub-flow>
+    <flow name="documentEncryptFlow" doc:id="e1b7f3c1-9c6b-4e8b-9f3d-5b8f6d8a9b47">
+        <http:listener config-ref="scout-httpListenerConfig" path="/document/encrypt" doc:name="Listener" doc:id="f3a9b1c4-6e3f-4d3a-8e5f-6c2f7d9a4e12" />
+        <set-variable value="#[payload.fileUrl]" doc:name="Set Variable fileUrl" doc:id="a2b1c3d4-e5f6-4a7b-8c9d-0e1f2g3h4i5j" variableName="fileUrl" />
+        <set-variable value="#[payload.password]" doc:name="Set Variable Password" doc:id="b3c4d5e6-f7g8-4h9i-0j1k-2l3m4n5o6p7q" variableName="password" />
+        <http:request method="GET" doc:name="Download File" doc:id="c4d5e6f7-g8h9-4i0j-1k2l-3m4n5o6p7q8r" url="#[vars.fileUrl]" />
+        <file:write path="/tmp/downloaded-file.pdf" doc:name="Save File" doc:id="d5e6f7g8-h9i0-4j1k-2l3m-4n5o6p7q8r9s">
+            <file:content>
+                <![CDATA[#[payload]]]>
+            </file:content>
+        </file:write>
+        <set-variable value="/tmp/downloaded-file.pdf" doc:name="Set Variable filePath" doc:id="e6f7g8h9-i0j1-4k2l-3m4n-5o6p7q8r9s0t" variableName="filePath" />
+        <file:read doc:name="Read file" path="#[vars.filePath]" />
+
+
+    </flow>
+</mule>
